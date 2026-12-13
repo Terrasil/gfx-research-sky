@@ -6,6 +6,7 @@
 #include "experiment_gpu_timer.hpp"
 #include "atmosphere.hpp"
 #include "cloud_noise.hpp"
+#include "sky_landscape.hpp"
 #include "shader_source.hpp"
 #include "volume_settings.hpp"
 #include <gfx/research/model.hpp>
@@ -86,6 +87,9 @@ namespace {
 
     struct LaunchOptions {
         int initialSkyMode = 4;
+        int gallery=0;
+        bool headless=false,single=false;
+        std::filesystem::path galleryRoot="results/gallery";
         bool publicationSuite = false;
         bool publicationQuick = false;
         bool publicationNullOnly = false;
@@ -406,6 +410,10 @@ namespace {
             glEnable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
 
+            if(launchOptions_.gallery) {
+                renderWidth_=launchOptions_.gallery;renderHeight_=renderWidth_*9/16;
+                if(!sceneTarget_.resize(renderWidth_,renderHeight_)||!postTarget_.resize(renderWidth_,renderHeight_))return false;
+            }
             if (launchOptions_.runsPublication()) {
                 startPublicationSuite(!launchOptions_.publicationQuick && !launchOptions_.publicationSmoke,
                     launchOptions_.publicationSmoke, launchOptions_.publicationNullOnly);
@@ -414,7 +422,7 @@ namespace {
         }
 
         void on_resize(const int width, const int height) override {
-            if (publicationRunning_) return;
+            if (publicationRunning_||launchOptions_.gallery) return;
             renderWidth_ = width;
             renderHeight_ = height;
             sceneTarget_.resize(width, height);
@@ -463,7 +471,9 @@ namespace {
             sceneShader_.set_vec3("uEye", camera_.position());
         }
 
+#include "sky_gallery.inl"
         void drawScene(const glm::mat4& viewProjection) {
+            if(landscape_){drawLandscape(viewProjection);return;}
             drawMesh(
                 plane_,
                 glm::translate(glm::mat4(1.0f), {0.0f, -0.015f, 0.0f}),
@@ -511,9 +521,10 @@ namespace {
         }
 
         void on_frame(const gfx::research::FrameInfo& frame) override {
+            if(launchOptions_.gallery)beginShot();
             preparePublicationFrame(frame);
-            const int renderWidth = publicationRunning_ ? renderWidth_ : frame.width;
-            const int renderHeight = publicationRunning_ ? renderHeight_ : frame.height;
+            const int renderWidth = (publicationRunning_||launchOptions_.gallery) ? renderWidth_ : frame.width;
+            const int renderHeight = (publicationRunning_||launchOptions_.gallery) ? renderHeight_ : frame.height;
 
             sceneTarget_.bind();
             glViewport(0, 0, renderWidth, renderHeight);
@@ -588,6 +599,10 @@ namespace {
             );
             glEnable(GL_DEPTH_TEST);
 
+            if(launchOptions_.gallery){saveShot(true);return;}
+            if(!publicationRunning_&&(saveClean_||ImGui::IsKeyPressed(ImGuiKey_F9,false))){
+                saveShot(false);saveClean_=false;
+            }
             recordManualTiming(frame);
             processPublicationFrame(frame, viewProjection, renderWidth, renderHeight);
         }
@@ -639,6 +654,7 @@ namespace {
 
         void startPublicationSuite(const bool full, const bool smoke = false, const bool nullOnly = false) {
             stopPublicationSuite(false);
+            if(landscape_)setLandscape(0);
             resetBenchmarkParameters();
             publicationCases_ = makePublicationCases(full, smoke);
             publicationNullFailures_=0;
@@ -1622,7 +1638,12 @@ namespace {
         LaunchOptions options;
         for (int index = 1; index < argc; ++index) {
             const std::string_view argument(argv[index]);
-            if (argument.starts_with("--sky=")) {
+            if(argument=="--headless-gallery"){if(!options.gallery)options.gallery=1600;options.headless=true;}
+            else if(argument=="--gallery"){if(!options.gallery)options.gallery=1600;}
+            else if(argument=="--gallery-single")options.single=true;
+            else if(argument.starts_with("--gallery-out="))options.galleryRoot=argument.substr(14);
+            else if(argument.starts_with("--gallery-width="))options.gallery=std::stoi(std::string(argument.substr(16)));
+            else if (argument.starts_with("--sky=")) {
                 const std::string id(argument.substr(6));
                 const auto found=std::find_if(SKY_MODE_IDS.begin(),SKY_MODE_IDS.end(),[&](const char* value){return id==value;});
                 if(found==SKY_MODE_IDS.end()) throw std::runtime_error("Unknown sky variant: "+id);
@@ -1643,11 +1664,22 @@ namespace {
                 options.publicationOutput = std::string(argument.substr(std::string_view("--publication-output=").size()));
             }
         }
+        if(options.gallery && (options.gallery<320||options.gallery>7680||options.gallery%16||options.runsPublication()))
+            throw std::runtime_error("Export separately with width 320 to 7680 in increments of 16");
         return options;
     }
 }
 
 int main(const int argc, char** argv) {
-    try { return SkyResearch{parseLaunchOptions(argc, argv)}.runExperiment(); }
+    try {
+        auto options=parseLaunchOptions(argc,argv);
+        if(options.headless){
+            glfwInitHint(GLFW_PLATFORM,GLFW_PLATFORM_NULL);
+            if(!glfwInit())throw std::runtime_error("Cannot initialize the null GLFW platform");
+            glfwWindowHint(GLFW_CONTEXT_CREATION_API,GLFW_OSMESA_CONTEXT_API);
+            glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
+        }
+        return SkyResearch{std::move(options)}.runExperiment();
+    }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

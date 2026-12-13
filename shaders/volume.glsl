@@ -30,7 +30,21 @@ vec3 lomAtmosphere(vec3 direction) {
         dot(vec3(0.0557,-0.2040,1.0570),xyz)),vec3(0))*uAtmosphereNorm.w;
     rgb/=1.0+dot(rgb,vec3(0.2126,0.7152,0.0722));
     float disc=smoothstep(cos(radians(0.55)),cos(radians(0.42)),cg);
+    
+#ifdef SKY_GALLERY
+    // Gallery-only dawn illumination. Keep the same Perez sky and integrated cloud ray.
+    float altitude=smoothstep(.035,.52,direction.y);
+    float c=max(cg,0.);
+    float low=exp(-max(direction.y,0.)*5.6);
+    vec3 clearSky=mix(vec3(.28,.62,.86),vec3(.014,.24,.68),altitude);
+    rgb=mix(clearSky,rgb*vec3(.29,.64,1.24),.4);
+    rgb=mix(rgb,vec3(2.65,.96,.29),low*(.18+.82*pow(c,5.)));
+    rgb+=vec3(2.3,.96,.33)*(pow(c,29.)*.43+pow(c,230.)*.98);
+    rgb+=vec3(1.,.88,.6)*smoothstep(cos(.016),cos(.014),cg)*14.;
+#else
     rgb+=vec3(1.0,0.86,0.62)*(disc*5.0+pow(max(cg,0.0),32.0)*0.12);
+#endif
+
     return mix(vec3(0.09,0.08,0.07),rgb,smoothstep(-0.25,0.0,direction.y));
 }
 
@@ -144,7 +158,21 @@ vec3 lomClouds(vec3 background,vec3 direction,vec3 samplePosition,float angularF
     cloudColor=min(cloudColor,vec3(0.5))+(1.0-exp(-max(cloudColor-0.5,vec3(0))*2.0))*0.5;
     float haze=(1.0-smoothstep(0.08,0.24,direction.y))*0.35;
     vec3 fog=night ? vec3(0.025,0.045,0.085) : lomAtmosphere(vec3(direction.x,0,direction.z));
+    
+#ifdef SKY_GALLERY
+    if(!night){
+        float nearSun=pow(max(cosine,0.),4.);
+        float bright=smoothstep(.09,.83,dot(cloudColor,vec3(.22,.72,.06)));
+        vec3 shadow=mix(vec3(.17,.28,.54),vec3(.49,.26,.38),nearSun);
+        vec3 highlight=mix(vec3(2.3,1.85,1.38),vec3(4.8,2.06,.69),nearSun);
+        cloudColor=mix(shadow,highlight,bright);
+        cloudColor+=vec3(2.5,1.33,.6)*pow(max(cosine,0.),24.)*(1.-opacity);
+    }
     cloudColor=mix(cloudColor,fog,haze);
+#else
+    cloudColor=mix(cloudColor,fog,haze);
+#endif
+
     float fade=smoothstep(0.10,0.18,direction.y);
     return background*mix(1.0,transmittance,fade)+cloudColor*opacity*fade;
 }
@@ -161,7 +189,13 @@ bool auroraInterval(vec3 origin,vec3 direction,out float begin,out float end) {
 }
 float auroraCoordinate(vec2 p,vec2 drift) {
     vec2 flow=textureLod(uCloudDetail,vec3(p*0.12+drift,0.37),0.0).rg-0.5;
+    
+#ifdef SKY_GALLERY
+    float warp=.86*sin(p.x*1.26+uTime*uAuroraVolume.w)+.25*sin(p.x*3.13+flow.x*1.2);
+#else
     float warp=0.80*sin(p.x*0.8+uTime*uAuroraVolume.w)+0.35*sin(p.x*2.3+flow.x*3.0);
+#endif
+
     return p.y+warp+flow.y*0.45;
 }
 float auroraErf(float value) {
@@ -179,7 +213,17 @@ float curtainInterval(float distance,float interval,float width) {
     return max(1.2533141373*width/extent*(auroraErf(last)-auroraErf(first)),0.0);
 }
 float auroraFootprint(vec2 horizontal,vec2 interval,float pixelRadius) {
+    
+#ifdef SKY_GALLERY
+    // Rotate curtain and sample interval together in the fixed world frame.
+    float azimuth=1.16;
+    vec2 cs=vec2(cos(azimuth),sin(azimuth));
+    mat2 toLocal=mat2(cs,vec2(-cs.y,cs.x));
+    vec2 p=toLocal*horizontal*.65,halfStep=toLocal*interval*.325;
+#else
     vec2 p=horizontal*0.65,halfStep=interval*0.325;
+#endif
+
     vec2 drift=vec2(uTime*uAuroraVolume.w*0.18,-uTime*uAuroraVolume.w*0.07);
     float coordinate=auroraCoordinate(p,drift);
     float firstCoordinate=auroraCoordinate(p-halfStep,drift);
@@ -188,12 +232,24 @@ float auroraFootprint(vec2 horizontal,vec2 interval,float pixelRadius) {
     float width=sqrt(originalWidth*originalWidth+pixelRadius*pixelRadius/12.0);
     float footprint=0.0;
     for(int curtain=0;curtain<3;++curtain) {
-        float offset=-4.0-float(curtain)*4.5,phase=float(curtain)*2.3;
+        
+#ifdef SKY_GALLERY
+    float offset=-3.6-float(curtain)*2.75,phase=float(curtain)*2.3;
+#else
+    float offset=-4.0-float(curtain)*4.5,phase=float(curtain)*2.3;
+#endif
+
         float center=offset+1.10*sin(p.x*0.44+phase);
         float first=firstCoordinate-(offset+1.10*sin((p.x-halfStep.x)*0.44+phase));
         float last=lastCoordinate-(offset+1.10*sin((p.x+halfStep.x)*0.44+phase));
         float streak=textureLod(uCloudShape,vec3(p.x*0.70+drift.x,0.19+float(curtain)*0.11,0.51),0.0).r;
-        float rays=0.28+1.2*streak*streak;
+        
+#ifdef SKY_GALLERY
+    float rays=(.36+1.2*streak*streak)*(1.-float(curtain)*.27);
+#else
+    float rays=0.28+1.2*streak*streak;
+#endif
+
         footprint+=curtainInterval(coordinate-center,last-first,width)*rays*(originalWidth/width);
     }
     return footprint;
@@ -214,10 +270,17 @@ vec3 volumetricAurora(vec3 direction,vec3 samplePosition,float angularFootprint)
         float h=clamp((p.y-uAuroraVolume.x)/uAuroraVolume.y,0.0,1.0);
         float pixelRadius=angularFootprint*distance*0.65;
         float flux=auroraFootprint(p.xz,direction.xz*stepLength,pixelRadius);
-        float green=exp(-pow((h-0.25)/0.19,2.0));
-        float violet=exp(-pow((h-0.075)/0.055,2.0));
-        float red=exp(-pow((h-0.74)/0.25,2.0))*0.24;
-        vec3 emission=vec3(0.08,1.0,0.32)*green+vec3(0.43,0.10,0.90)*violet+vec3(1.0,0.08,0.12)*red;
+        float green=exp(-pow(abs(h-0.25)/0.19,2.0));
+        float violet=exp(-pow(abs(h-0.075)/0.055,2.0));
+        float red=exp(-pow(abs(h-0.74)/0.25,2.0))*0.24;
+        
+#ifdef SKY_GALLERY
+    vec3 emission=vec3(.033,1.,.49)*green+vec3(.18,.11,.73)*violet+vec3(.69,.17,.98)*red;
+        emission+=vec3(.01,.47,.59)*exp(-pow(abs(h-.47)/.22,2.));
+#else
+    vec3 emission=vec3(0.08,1.0,0.32)*green+vec3(0.43,0.10,0.90)*violet+vec3(1.0,0.08,0.12)*red;
+#endif
+
         float envelope=smoothstep(0.0,0.035,h)*(1.0-smoothstep(0.90,1.0,h));
         radiance+=emission*(flux*envelope*stepLength);
     }

@@ -1,8 +1,10 @@
 // Class-local UI and parameter plumbing for SkyResearch.
         bool loadSkyShader() {
+            auto fragment=shaderSource(root_/"shaders/sky.frag");
+            if(landscape_)fragment.insert(fragment.find('\n')+1,"#define SKY_GALLERY 1\n");
             const gfx::research::ShaderSource sources[] = {
                 {gfx::research::ShaderStage::Vertex, shaderSource(root_/"shaders/fullscreen.vert")},
-                {gfx::research::ShaderStage::Fragment, shaderSource(root_/"shaders/sky.frag")}
+                {gfx::research::ShaderStage::Fragment, fragment}
             };
             return skyShader_.load(sources);
         }
@@ -88,6 +90,7 @@
         }
 
         void on_gui(const gfx::research::FrameInfo& frame) override {
+            if(launchOptions_.gallery)return;
             handleShortcuts();
             if (!guiVisible_) return;
             const auto* viewport=ImGui::GetMainViewport();
@@ -159,6 +162,13 @@
                     ImGui::EndTabItem();
                 }
                 if(ImGui::BeginTabItem("Scene")) {
+                    const char* options[]={"Original studio","Balloon Lake","Aurora Fjord"};
+                    int selected=landscape_;
+                    if(ImGui::Combo("Landscape",&selected,options,3))setLandscape(selected);
+                    if(landscape_){
+                        if(ImGui::Button("Restore figure preset"))setLandscape(landscape_);
+                        ImGui::TextWrapped("F9 saves a clean frame. The publication suite uses the original studio.");
+                    }else{
                     ImGui::SeparatorText("Reflective objects");
                     if(parameterTable("scene")) {
                         parameter("Sphere",[&]{ImGui::Checkbox("##sphere",&showReflectiveSphere_);});
@@ -171,6 +181,7 @@
                         ImGui::EndTable();
                     }
                     if(ImGui::Button("Reload models",{-1,0})) loadResearchModels();
+                    }
                     ImGui::EndTabItem();
                 }
                 if(ImGui::BeginTabItem("Camera")) {
@@ -224,7 +235,7 @@
             ImGui::Separator();
             if(ImGui::Button("Reload shaders")) {sceneShader_.reload();loadSkyShader();}
             ImGui::SameLine();
-            if(ImGui::Button("Screenshot")) saveScreenshot(frame);
+            if(ImGui::Button("Screenshot")){if(landscape_)saveClean_=true;else saveScreenshot(frame);}
             ImGui::EndDisabled();
             ImGui::TextDisabled("Ctrl+H: show / hide panel   Ctrl+F: fullscreen");
             ImGui::End();

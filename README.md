@@ -1,5 +1,10 @@
 # gfx-research-sky
 
+## High-resolution export
+
+Build the desktop target first. The PowerShell script exports native 3840 × 2160 frames by default. Supply -Width 1600 for a 1600 × 900 run or -Width 1920 for Full HD. Use -Exe to specify the built executable if needed. The GUI and numerical publication suite retain their own resolution controls. The source bundle also includes a cross-platform launcher in the parent directory.
+
+
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](https://en.cppreference.com/w/cpp/20)
 [![OpenGL 4.6](https://img.shields.io/badge/OpenGL-4.6-5586A4.svg)](https://www.opengl.org/)
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C.svg)](https://cmake.org/)
@@ -8,7 +13,24 @@ A renderer for position-dependent procedural skies and their reflections, with g
 
 [Method](#method) · [Build](#build) · [Controls](#controls) · [Experiments](#experiments) · [References](#references)
 
-![Volumetric sky and controls](docs/assets/control-panel.png)
+![Aurora Fjord with origin-aware sampling of reflected sky radiance](docs/aurora-fjord.jpg)
+
+## Publication landscapes
+
+The **Scene** tab offers *Balloon Lake* and *Aurora Fjord*. Select a landscape to load its camera and frozen sky. **Restore figure preset** resets the view. **F9** saves the current frame without the GUI. Select *Original studio* to return to the original objects. The standard publication suite always switches back to the studio.
+
+After building, use either command from the project directory.
+
+```powershell
+.\export_gallery.ps1
+.\out\build\gfx-research-sky.exe --gallery --gallery-width=3840 --gallery-out=results/gallery
+```
+
+The exporter writes two sets of four PNGs, a camera and sky manifest and a regional comparison table. Use `--gallery-single` in addition to `--gallery` for two clean fixed-distance frames. A build supporting GLFW Null and OSMesa can use `--headless-gallery` instead of `--gallery`. Validate a complete export with `python tests/check_gallery.py <directory>` and Pillow.
+
+Balloon Lake uses LOM volumetric daylight with 80 view steps and six light samples. Aurora Fjord uses 176 auroral steps. Gallery-specific illumination, star colors and curtain orientation are compiled separately from the studio shader. Procedural triangles form the terrain, buildings, trees and balloons. A planar mirror supplies the reflected foreground. In the clear lake region the sky ray uses the rasterized water surface with a small deterministic normal perturbation. Geometry changes are isolated from the studio shader by a separate compile-time variant. The night preset sets cloud coverage to zero to isolate auroral emission.
+
+The difference table compares linear RGB before tone mapping with the origin-aware explicit-position rendering for the same view. The open lake mask uses a sky contribution strictly between 0.70 and 0.80. The comparison includes fixed reflected geometry. Only the fixed-distance path isolates reconstruction. The other contrasts include representation changes. These scenes are separate from timed runs.
 
 ## Method
 
@@ -25,17 +47,11 @@ The directional control uses $\mathbf s_0+R\mathbf d$. The finite-sphere control
 The analytic slab uses constant extinction $\sigma=0.8$ over a finite ray interval $[a,b]$, with a varying source $S_e(t)=0.65+0.30\cos(\phi+\omega(t-a))$. The double-precision reference evaluates
 
 ```math
-$$
-L = \mathrm{bg}\,e^{-\sigma \ell}
-+ C_e \left[
-0.65(1 - e^{-\sigma \ell})
-+ 0.30\sigma \,\mathrm{Re}\left(
-e^{i\phi}
-\frac{e^{(-\sigma + i\omega)\ell} - 1}{-\sigma + i\omega}
-\right)
-\right],
-\quad \ell = b-a.
-$$
+L=L_{\rm bg}e^{-\sigma \ell}
+ + C_e\left[0.65(1-e^{-\sigma\ell})
+    + 0.30\sigma\operatorname{Re}\left(
+       e^{i\phi}\frac{e^{(-\sigma+i\omega)\ell}-1}{-\sigma+i\omega}
+      \right)\right],\quad \ell=b-a.
 ```
 
 The GPU path integrates the same source with midpoint samples. The LOM cloud workloads use Beer-Lambert transmission and front-to-back integration. See [implementation notes](docs/IMPLEMENTATION.md) for volumetric cloud and aurora settings.

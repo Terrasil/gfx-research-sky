@@ -75,7 +75,13 @@ float fbm(vec3 p) {
 }
 
 vec3 sunDirection() {
+    
+#ifdef SKY_GALLERY
+    return normalize(vec3(cos(uSunElevation),sin(uSunElevation),0.465));
+#else
     return normalize(vec3(cos(uSunElevation), sin(uSunElevation), 0.24));
+#endif
+
 }
 
 vec3 moonDirection() {
@@ -166,18 +172,43 @@ vec3 nightBase(vec3 rayDir, vec3 samplePosition, bool withClouds) {
     float y = clamp(rayDir.y, 0.0, 1.0);
     vec3 horizon = vec3(0.025, 0.045, 0.085);
     vec3 zenith = vec3(0.0025, 0.008, 0.028);
+    
+#ifdef SKY_GALLERY
+    vec3 color=mix(vec3(.066,.160,.245),vec3(.002,.006,.034),1.-exp(-y*6.));
+    color+=vec3(.018,.014,.078)*pow(1.-y,2.4);
+    // A slowly varying star-density band with no screen-space noise.
+    float belt=exp(-19.*pow(abs(dot(rayDir,normalize(vec3(.6,.81,-.26)))),2.));
+    float nebula=fbm(4.5*rayDir+vec3(3.2,12.,3.));
+    color+=vec3(.06,.046,.16)*belt*smoothstep(.22,.80,nebula);
+#else
     vec3 color = mix(horizon, zenith, pow(y, 0.52));
+#endif
+
 
     float stars = starLayer(rayDir, 310.0, 0.9955) + starLayer(rayDir, 520.0, 0.9982) * 1.7;
     stars *= smoothstep(-0.01, 0.16, rayDir.y) * uStarIntensity;
+    
+#ifdef SKY_GALLERY
+    stars+=2.1*starLayer(rayDir,102.,.982)+.6*starLayer(rayDir,205.,.98);
+    color+=mix(vec3(.56,.78,1.),vec3(1.,.79,.57),smoothstep(.47,.68,nebula))*stars;
+#else
     color += vec3(0.78, 0.86, 1.0) * stars;
+#endif
+
 
     vec3 moonDir = moonDirection();
     float moonCos = max(dot(rayDir, moonDir), 0.0);
     float moonDisc = smoothstep(cos(radians(1.15)), cos(radians(0.76)), moonCos);
     float moonGlow = pow(moonCos, 42.0);
     color += vec3(0.45, 0.56, 0.82) * moonGlow * 0.12;
+    
+#ifdef SKY_GALLERY
+    color+=vec3(.52,.78,1.)*.22*pow(moonCos,535.);
+    color+=vec3(.88,.97,1.)*moonDisc*5.0;
+#else
     color += vec3(0.92, 0.94, 0.87) * moonDisc * 1.35;
+#endif
+
 
     if (withClouds) {
         float cloud = cloudField(rayDir, samplePosition) * 0.78;
@@ -368,6 +399,13 @@ void main() {
     }
 
     vec3 base = texture(uSceneColor, vUv).rgb;
+#ifdef SKY_GALLERY
+    // Opaque land and the planar mirror are independent of the sky method.
+    float lakeWeight=texture(uSceneColor,vUv).a;
+    if(lakeWeight>=.99 || lakeWeight<=0.) {
+        oDomainHit=vec4(0.);oLinearColor=vec4(base,1.);oColor=vec4(displayMap(base),1.);return;
+    }
+#endif
     if (uObjectReflections == 0) {
         oDomainHit = vec4(0.0);
         oLinearColor = vec4(base, 1.0);
@@ -389,6 +427,9 @@ void main() {
     float reflectionWeight = mix(0.76, 0.07, roughness);
     reflectionWeight = mix(reflectionWeight, 1.0, fresnel * (1.0 - roughness) * 0.45);
     vec3 shaded = mix(base, reflectedSky, clamp(reflectionWeight, 0.0, 0.92));
+#ifdef SKY_GALLERY
+    shaded=base+lakeWeight*reflectedSky;
+#endif
     oLinearColor = vec4(shaded, 1.0);
     oColor = vec4(displayMap(shaded), 1.0);
 }
