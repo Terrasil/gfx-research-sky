@@ -1,25 +1,27 @@
 # gfx-research-sky
 
-## High-resolution export
-
-Build the desktop target first. The PowerShell script exports native 3840 × 2160 frames by default. Supply -Width 1600 for a 1600 × 900 run or -Width 1920 for Full HD. Use -Exe to specify the built executable if needed. The GUI and numerical publication suite retain their own resolution controls. The source bundle also includes a cross-platform launcher in the parent directory.
-
-
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](https://en.cppreference.com/w/cpp/20)
 [![OpenGL 4.6](https://img.shields.io/badge/OpenGL-4.6-5586A4.svg)](https://www.opengl.org/)
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C.svg)](https://cmake.org/)
 
-A renderer for position-dependent procedural skies and their reflections, with geometric diagnostics and an analytic light-transport control.
+A procedural sky renderer for testing how the origin of a reflected ray affects the position of clouds and auroral bands in water.
 
-[Method](#method) · [Build](#build) · [Controls](#controls) · [Experiments](#experiments) · [References](#references)
+[Scenes](#scenes) · [Method](#method) · [Build](#build) · [Controls](#controls) · [Experiments](#experiments) · [References](#references)
 
-![Aurora Fjord with origin-aware sampling of reflected sky radiance](docs/aurora-fjord.jpg)
+| Aurora Fjord | Balloon Lake |
+|:---:|:---:|
+| [![An aurora reflected between a lakeside cabin and snow-covered mountains.](docs/aurora-fjord.webp)](docs/aurora-fjord.webp) | [![Hot-air balloons above a lake under a volumetric daytime sky.](docs/balloon-lake.webp)](docs/balloon-lake.webp) |
+| Follow the reflected auroral bands across the fjord. | Compare the reflected clouds against the fixed shoreline. |
 
-## Publication landscapes
+Select either render to open the full 3840 × 2160 image.
+
+## Scenes
 
 The **Scene** tab offers *Balloon Lake* and *Aurora Fjord*. Select a landscape to load its camera and frozen sky. **Restore figure preset** resets the view. **F9** saves the current frame without the GUI. Select *Original studio* to return to the original objects. The standard publication suite always switches back to the studio.
 
-After building, use either command from the project directory.
+### Export
+
+Run either command in PowerShell from the project root after building. The script defaults to 3840 × 2160. Use `-Width 1920` for a quick check or `-Exe` to select another executable.
 
 ```powershell
 .\export_gallery.ps1
@@ -58,16 +60,17 @@ The GPU path integrates the same source with midpoint samples. The LOM cloud wor
 
 ## Build
 
-Requirements are CMake 3.25+, a C++20 compiler, Ninja, Python 3 with Jinja2, and a desktop OpenGL 4.6 Core driver. The initial CMake configuration downloads the pinned gfx-research-base revision and its dependencies. A local checkout can be supplied with `-DGFX_RESEARCH_BASE_LOCAL_PATH=../gfx-research-base`.
+Use CMake 3.25 or newer, a C++20 compiler, Ninja, Python 3.10 or newer and a desktop OpenGL 4.6 driver. CMake detects a sibling `gfx-research-base` checkout and downloads missing dependencies into its `thirdparty` directory.
 
 ```powershell
 python -m pip install jinja2
 cmake -S . -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/build --parallel
 ctest --test-dir out/build --output-on-failure
+.\out\build\gfx-research-sky.exe
 ```
 
-On Linux, run the same build commands and omit `.exe` when launching an executable.
+Run these commands from the repository root. For a different Base location, pass `-DGFX_RESEARCH_BASE_LOCAL_PATH=path/to/gfx-research-base` at configuration time. On Linux, launch `./out/build/gfx-research-sky`.
 
 ## Controls
 
