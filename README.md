@@ -30,7 +30,7 @@ Run either command in PowerShell from the project root after building. The scrip
 
 The exporter writes two sets of four PNGs, a camera and sky manifest and a regional comparison table. Use `--gallery-single` in addition to `--gallery` for two clean fixed-distance frames. A build supporting GLFW Null and OSMesa can use `--headless-gallery` instead of `--gallery`. Validate a complete export with `python tests/check_gallery.py <directory>` and Pillow.
 
-Balloon Lake uses LOM volumetric daylight with 80 view steps and six light samples. Aurora Fjord uses 176 auroral steps. Gallery-specific illumination, star colors and curtain orientation are compiled separately from the studio shader. Procedural triangles form the terrain, buildings, trees and balloons. A planar mirror supplies the reflected foreground. In the clear lake region the sky ray uses the rasterized water surface with a small deterministic normal perturbation. Geometry changes are isolated from the studio shader by a separate compile-time variant. The night preset sets cloud coverage to zero to isolate auroral emission.
+Balloon Lake uses volumetric daylight with 80 view steps and six light samples. Aurora Fjord uses 176 auroral steps. Gallery-specific illumination, star colors and curtain orientation are compiled separately from the studio shader. Procedural triangles form the terrain, buildings, trees and balloons. A planar mirror supplies the reflected foreground. In the clear lake region the sky ray uses the rasterized water surface with a small deterministic normal perturbation. Geometry changes are isolated from the studio shader by a separate compile-time variant. The night preset sets cloud coverage to zero to isolate auroral emission.
 
 The difference table compares linear RGB before tone mapping with the origin-aware explicit-position rendering for the same view. The open lake mask uses a sky contribution strictly between 0.70 and 0.80. The comparison includes fixed reflected geometry. Only the fixed-distance path isolates reconstruction. The other contrasts include representation changes. These scenes are separate from timed runs.
 
@@ -56,7 +56,7 @@ L=L_{\rm bg}e^{-\sigma \ell}
       \right)\right],\quad \ell=b-a.
 ```
 
-The GPU path integrates the same source with midpoint samples. The LOM cloud workloads use Beer-Lambert transmission and front-to-back integration. See [implementation notes](docs/IMPLEMENTATION.md) for volumetric cloud and aurora settings.
+The GPU path integrates the same source with midpoint samples. The volumetric cloud workloads use Beer-Lambert transmission and front-to-back integration. See [implementation notes](docs/IMPLEMENTATION.md) for volumetric cloud and aurora settings.
 
 ## Build
 
@@ -74,7 +74,7 @@ Run these commands from the repository root. For a different Base location, pass
 
 ## Controls
 
-Launch `gfx-research-sky.exe` for the Sky, Scene, Camera and Tests tabs. The Sky tab exposes the query distance and optional fixed field scale. Available scenes include cheap clouds and aurora, LOM volumetric day and night, volumetric aurora, a synthetic field and the analytic slab.
+Launch `gfx-research-sky.exe` for the Sky, Scene, Camera and Tests tabs. The Sky tab exposes the query distance and optional fixed field scale. Available scenes include cheap clouds and aurora, volumetric day and night, volumetric aurora, a synthetic field and the analytic slab.
 
 **Tests** runs the smoke, quick or full benchmark, with a separate button for the invariant null checks. Choose a suite family before starting. Each GUI run writes to a new subdirectory under `results/publication`.
 
@@ -82,9 +82,9 @@ Launch `gfx-research-sky.exe` for the Sky, Scene, Camera and Tests tabs. The Sky
 
 ```powershell
 python -m pip install numpy Pillow moderngl glcontext
-.\out\build\gfx-research-sky.exe --publication-smoke --publication-output=results/sky-smoke
+.\out\build\gfx-research-sky.exe --publication-smoke --publication-family=all --publication-output=results/sky-smoke
 python tools/validate_slab.py --output results/sky-analytic
-.\out\build\gfx-research-sky.exe --publication-suite --publication-output=results/sky-paper
+.\out\build\gfx-research-sky.exe --publication-suite --publication-family=all --publication-output=results/sky-paper
 python tools/analyze_publication.py results/sky-paper
 ```
 
@@ -97,10 +97,26 @@ The main full profile uses 1080p, 1440p and 4K. The field-scale sweep compares f
 | `quality.csv` / `null.csv` | Reconstruction error and representation equivalence |
 | `raw.csv` / `hdr/` | GPU queries and linear HDR captures |
 
-The analytic oracle applies to the synthetic slab. Numerical reconstruction comparisons within the LOM workloads use explicit world positions. The two evaluations support distinct claims about geometric queries and about reconstruction.
+The analytic oracle applies to the synthetic slab. Numerical reconstruction comparisons within the volumetric workloads use explicit world positions. The two evaluations support distinct claims about geometric queries and about reconstruction.
 
 ## References
 
 1. Andrew Schneider and Nathan Vos. [The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn). SIGGRAPH, 2015.
 2. Orion Sky Lawlor and Joe Genetti. [Interactive Volume Rendering Aurora on the GPU](https://dspace.zcu.cz/items/0bd963cb-b034-4899-8f0c-515ccd7c92e0). Journal of WSCG, 2011.
 3. A. J. Preetham, Peter Shirley and Brian Smits. [A Practical Analytic Model for Daylight](https://doi.org/10.1145/311535.311545). SIGGRAPH, 1999.
+
+## Factorized origin-aware ray study
+
+The proposed **Factorized ray** evaluates the original procedural field separately for every screen and reflected ray. It uses algebraically factorized six-node light-cone quadrature, shared aurora interval boundaries and bounded Gaussian support pruning. It does not allocate or build a radiance atlas. The experimental Adaptive ray additionally reconstructs light optical depth between verified anchors. Direction atlas, layer reprojection and the improved bilinear LGARR remain comparison methods.
+
+See [research protocol](docs/RAY_STUDY.md) for the mathematical model, comparison methods, limitations, and experiment grid.
+
+Select **Tests → Suite family → Origin-aware ray study**, then **Run full suite**, or run in PowerShell after building Release:
+
+```powershell
+.\Run_Ray_Study.ps1 -Profile smoke
+.\Run_Ray_Study.ps1 -Profile full
+.\Run_Ray_Study.ps1 -Profile gallery
+```
+
+The gallery exports sixteen matched 4K landscape images. Use `-Exe .\out\build\gfx-research-sky.exe` for another build directory. The script validates benchmark completeness and compresses the results. All outputs are in `results`. For raw CLI runs, execute `python tools/analyze_lgarr.py <output-directory>` after completion.

@@ -15,7 +15,7 @@ import moderngl as gl
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["Cheap day", "Cheap night", "Cheap aurora", "Synthetic field",
-         "LOM volumetric day", "LOM volumetric night", "LOM clouds + 3D aurora"]
+         "volumetric day", "volumetric night", "volumetric clouds + 3D aurora"]
 
 
 def source(path: Path) -> str:

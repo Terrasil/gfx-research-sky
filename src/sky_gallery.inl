@@ -81,9 +81,13 @@
                 galleryLog_.open(exportDir_/"frames.csv");
                 galleryLog_<<"scene,sky,method,width,height,time,eye_x,eye_y,eye_z,yaw,pitch,fov,R,S,coverage,steps,light,aurora,sunElevation,auroraIntensity,starIntensity,exposure,cloudCoverage,cloudDensity,cloudScale,auroraWidth,auroraBase,auroraHeight,volumeScale,volumeDensity,volumeDetail,weather,turbidity\n";
             }
-            const int count=launchOptions_.single?1:4;
+            const int count=launchOptions_.lgarrGallery?8:(launchOptions_.single?1:4);
             if(exportStep_%count==0)setLandscape(exportStep_/count+1);
-            method_=launchOptions_.single ? 2:exportStep_%count;
+            if(launchOptions_.lgarrGallery){
+                constexpr std::array<int,8> methods{2,6,7,8,11,10,12,9};
+                method_=methods[exportStep_%count];
+                if(method_==9){volume_.cloudSamples=256;volume_.lightSamples=16;volume_.emptyStep=1;volume_.auroraSamples=512;}
+            }else method_=launchOptions_.single ? 2:exportStep_%count;
         }
         std::array<std::vector<glm::vec4>,3> storedGallery_;
         std::ofstream galleryError_;
@@ -122,6 +126,30 @@
             }
             if(!galleryError_)throw std::runtime_error("Could not save gallery differences");
         }
+        void compareLgarrGallery(){
+            auto image=readTextureRgba(postTarget_.color(2),renderWidth_,renderHeight_);
+            if(method_==2){lgarrExact_=std::move(image);return;}
+            const auto base=readTextureRgba(sceneTarget_.color(0),renderWidth_,renderHeight_);
+            const std::size_t n=std::size_t(renderWidth_)*renderHeight_;
+            if(lgarrExact_.size()!=image.size())throw std::runtime_error("Missing landscape reference");
+            std::vector<float> depth(n);
+            glGetTextureImage(sceneTarget_.depth(),0,GL_DEPTH_COMPONENT,GL_FLOAT,GLsizei(n*sizeof(float)),depth.data());
+            if(!galleryError_.is_open()){
+                galleryError_.open(exportDir_/"lgarr_differences.csv");
+                galleryError_<<"scene,method,region,pixels,linear_rgb_rmse_to_matched_direct\n";
+            }
+            for(int region=0;region<2;++region){
+                std::size_t count=0;double sum=0;
+                for(std::size_t i=0;i<n;++i){
+                    const bool sky=depth[i]>=.999999f;
+                    const bool lake=!sky&&base[4*i+3]>.7f&&base[4*i+3]<.8f;
+                    if(!(region==0?sky:lake))continue;
+                    ++count;for(int k=0;k<3;++k){double d=double(image[4*i+k])-lgarrExact_[4*i+k];sum+=d*d;}
+                }
+                if(!count||!std::isfinite(sum))throw std::runtime_error("Invalid LGARR landscape region");
+                galleryError_<<sceneTag()<<','<<methodId(method_)<<','<<(region==0?"sky":"lake")<<','<<count<<','<<std::setprecision(12)<<std::sqrt(sum/(3.*count))<<std::endl;
+            }
+        }
         void saveShot(bool batch){
             const auto time=std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
             const std::string stem=std::string(landscape_?sceneTag():"studio")+"-"+methodId(method_)+(batch?"":"-"+time);
@@ -131,7 +159,8 @@
             if(!gfx::research::save_framebuffer_png(path,renderWidth_,renderHeight_))throw std::runtime_error("PNG export failed");
             gfx::research::Framebuffer::bind_default();
             if(!batch)return;
-            if(!launchOptions_.single)compareGallery();
+            if(launchOptions_.lgarrGallery) compareLgarrGallery();
+            else if(!launchOptions_.single)compareGallery();
             const auto eye=camera_.position();
             galleryLog_<<sceneTag()<<','<<SKY_MODE_IDS[skyMode_]<<','<<methodId(method_)<<','<<renderWidth_<<','<<renderHeight_
                 <<','<<frozenTime_<<','<<eye.x<<','<<eye.y<<','<<eye.z<<','<<camera_.yaw()<<','<<camera_.pitch()<<','<<camera_.fov()
@@ -141,5 +170,5 @@
                 <<','<<volume_.detail<<','<<volume_.weather<<','<<volume_.turbidity<<std::endl;
             if(!galleryLog_)throw std::runtime_error("Gallery metadata write failed");
             std::cout<<path.string()<<std::endl;
-            if(++exportStep_==(launchOptions_.single?2:8))close();
+            if(++exportStep_==(launchOptions_.lgarrGallery?16:(launchOptions_.single?2:8)))close();
         }

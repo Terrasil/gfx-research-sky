@@ -2,7 +2,7 @@
 
 #include <array>
 
-// The LOM profile follows SkySettings.hpp from the supplied LOM source.
+// Standard volumetric integration budget.
 // Noise is generated locally; no game texture or captured environment is required.
 struct VolumeSettings {
     int cloudSamples = 64;
@@ -42,4 +42,4 @@ struct VolumeSettings {
     }
 };
 
-inline constexpr std::array<const char*, 3> VOLUME_BUDGET_IDS{"low", "lom", "high"};
+inline constexpr std::array<const char*, 3> VOLUME_BUDGET_IDS{"low", "standard", "high"};

@@ -25,6 +25,17 @@ uniform float uTime;
 uniform int uSkyMode;
 uniform int uMethod;
 uniform int uObjectReflections;
+uniform int uCachePass;
+uniform int uCacheEnabled;
+uniform sampler2D uCloudAtlas;
+uniform sampler2D uAuroraAtlas;
+uniform float uCacheFootprint;
+uniform float uReuseTolerance;
+uniform int uRayDiagnostics;
+layout(location = 3) out vec4 oReuse;
+// Atlas methods: accepted cloud/aurora, eligible cloud/aurora.
+// Direct diagnostic: light marches, active light sites, aurora coordinates, aurora steps.
+
 
 const float PI = 3.14159265358979323846;
 
@@ -302,15 +313,17 @@ vec3 proceduralSky(vec3 rayDir, vec3 samplePosition, float angularFootprint) {
     if (uSkyMode == 7) return analyticSlab(rayDir,samplePosition);
     if (uSkyMode >= 4) {
         bool night = uSkyMode != 4;
-        vec3 background = night ? nightBase(rayDir, samplePosition, false) : lomAtmosphere(rayDir);
+        vec3 background = night ? nightBase(rayDir, samplePosition, false) : volumeAtmosphere(rayDir);
         if (uSkyMode == 6) background += volumetricAurora(rayDir, samplePosition, angularFootprint);
-        return lomClouds(background, rayDir, samplePosition, angularFootprint, night);
+        return volumeClouds(background, rayDir, samplePosition, angularFootprint, night);
     }
     if (uSkyMode == 1) return nightBase(rayDir, samplePosition, true);
     if (uSkyMode == 2) return aurora(rayDir, samplePosition);
     if (uSkyMode == 3) return syntheticWorldField(rayDir, samplePosition);
     return daySky(rayDir, samplePosition);
 }
+
+#include "lgarr.glsl"
 
 bool sphereIntersection(vec3 origin, vec3 direction, out vec3 hit) {
     direction = normalize(direction);
@@ -337,14 +350,14 @@ vec3 reconstructWorld(float depth) {
 }
 
 int representationMethod() {
-    if (uMethod == 3) return 2;
+    if (uMethod == 3 || uMethod >= 6) return 2;
     if (uMethod == 4) return 1;
     if (uMethod == 5) return 0;
     return uMethod;
 }
 
 bool usesExplicitWorldPosition() {
-    return uMethod >= 3;
+    return uMethod >= 3 && uMethod <= 5;
 }
 
 vec3 skyForRay(vec3 origin, vec3 direction, float angularFootprint, out vec3 samplePosition) {
@@ -365,6 +378,7 @@ vec3 skyForRay(vec3 origin, vec3 direction, float angularFootprint, out vec3 sam
     // The equivalent origin-centered sphere is only a geometric interpretation.
     if (representation == 2) samplePosition = origin + direction * uSkyRadius;
 
+    if (uCacheEnabled != 0) return cachedSky(origin,direction,samplePosition,angularFootprint);
     return proceduralSky(direction, samplePosition, angularFootprint);
 }
 
@@ -378,6 +392,18 @@ vec3 displayMap(vec3 color) {
 }
 
 void main() {
+    oReuse=vec4(0);
+    if(uCachePass!=0) {
+        vec3 d=atlasDirection(vUv);
+        vec3 q=uEye+d*uSkyRadius;
+        bool night=uSkyMode!=4;
+        vec3 background=night?nightBase(d,q,false):volumeAtmosphere(d);
+        vec3 emission=uSkyMode==6?volumetricAurora(d,q,uCacheFootprint):vec3(0);
+        oColor=cloudLayer(background+emission,d,q,uCacheFootprint,night);
+        oDomainHit=vec4(emission,1);
+        oLinearColor=vec4(0);
+        return;
+    }
     float depth = texture(uDepth, vUv).r;
     vec3 farPoint = reconstructWorld(1.0);
     vec3 viewRay = normalize(farPoint - uEye);

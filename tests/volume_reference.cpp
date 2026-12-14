@@ -13,7 +13,7 @@ int main() {
         double dx=distribution(random),dy=std::abs(distribution(random))+0.1,dz=distribution(random);
         const double norm=std::sqrt(dx*dx+dy*dy+dz*dz); dx/=norm;dy/=norm;dz/=norm;
         const double r=30.0,plane=0.35*r;
-        // Independent ray/plane intersection versus LOM's q-based projection.
+        // Independent ray/plane intersection versus the q-based projection.
         const double t=(plane-oy)/dy;
         for (const double alongRay : {r,r*0.25,r*2.0}) {
             const double qx=ox+alongRay*dx,qy=oy+alongRay*dy,qz=oz+alongRay*dz;

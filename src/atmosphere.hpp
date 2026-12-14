@@ -7,7 +7,7 @@
 
 struct AtmosphereConstants { glm::vec4 zenith; glm::vec4 normalization; };
 
-// Preetham et al., Appendix A.2. Same frame-constant calculation as LOM Sky.hpp.
+// Preetham et al., Appendix A.2. Frame-constant calculation.
 inline AtmosphereConstants atmosphereConstants(float sunHeight, float t, float exposure) {
     const float theta=std::acos(std::clamp(sunHeight,0.001f,1.0f));
     const float theta2=theta*theta, theta3=theta2*theta;

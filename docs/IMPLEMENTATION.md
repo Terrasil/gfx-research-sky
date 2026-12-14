@@ -1,16 +1,16 @@
 # Implementation notes
 
-## Relationship to LOM
+## Volumetric evaluator
 
-The cloud path was adapted after inspecting `sky_common.glsl`, `sky_clouds.glsl`, `Sky.hpp`, and `SkySettings.hpp` in the supplied LOM archives. The later settings archive and earlier complete shader archive agree on the central cloud parameters.
+The experiment uses an existing procedural cloud evaluator as its matched workload. It implements the components below. The evaluator itself is not claimed as a new contribution.
 
 | Component | This project |
 |---|---|
 | Query | Shared `q = o + R d` interface, plus two comparison representations |
-| Cloud column | LOM's world-anchored plane projection at `0.35 R` |
+| Cloud column | World-anchored plane projection at `0.35 R` |
 | Height profile | Type-dependent lower/upper profile |
 | Coverage | Weather-modulated base-field threshold |
-| Erosion | LOM remapping with pixel/interval footprint filtering |
+| Erosion | Density remapping with pixel/interval footprint filtering |
 | Integration | Front-to-back Beer-Lambert accumulation and opacity termination |
 | Lighting | Quadratic cone samples, anisotropy, multiple-scattering and powder approximations |
 | Noise storage | Two native 3D RG8 textures replacing packed 2D slice atlases |
@@ -21,13 +21,13 @@ The cloud path was adapted after inspecting `sky_common.glsl`, `sky_clouds.glsl`
 | Jitter | Stable world-column hash replacing the blue-noise image |
 | Atmosphere | Same Preetham zenith and Perez equations, simplified day/night composition |
 | Night | Separate moonlight/ambient constants with the existing research star/moon background |
-| Water | Research reflected-ray path; LOM water/SSR/cache code is not ported |
+| Water | Research reflected-ray path; no external water or SSR cache |
 
-This is a source-based adaptation of LOM's rendering workload, not a pixel-identical LOM build. Texture contents, celestial details, exposure integration, and scene lighting differ. The cheap skies remain independent controls.
+The workload uses the procedural field and lighting settings described here. The cheap skies remain independent controls.
 
 ## Coordinates and valid domain
 
-The planar cloud path follows LOM's below-cloud use case. It fades out as `direction.y` approaches `0.10`; it is not a general renderer for flying above clouds and looking down through them. The sphere selects the query coordinate rather than bounding atmospheric scattering.
+The planar cloud path follows a below-cloud use case. It fades out as `direction.y` approaches `0.10`; it is not a general renderer for flying above clouds and looking down through them. The sphere selects the query coordinate rather than bounding atmospheric scattering.
 
 Projecting any point along the same ray onto the cloud base plane gives the same horizontal coordinate. Fixed-sphere and fixed-distance queries can agree below the layer. A complete aurora slab integral can likewise agree when both effective starting points lie before the emitting layer. This is an expected mathematical property.
 

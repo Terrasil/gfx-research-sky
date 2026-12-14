@@ -29,6 +29,7 @@
         }
 
         void resetBenchmarkParameters() {
+            atlasWidth_=1024;reuseTolerance_=0.10f;
             volume_={}; volumeBudgetUi_=1; fixedFieldScale_=false;
             sunElevation_=0.58f; cloudCoverage_=0.52f; cloudScale_=1.0f; cloudDensity_=1.0f;
             starIntensity_=1.0f; auroraIntensity_=1.15f; localInfluence_=1.0f; frozenTime_=12.0f;
@@ -121,12 +122,23 @@
             if (parameterTable("environment")) {
                 parameter("Sky variant",[&]{ImGui::Combo("##sky",&skyMode_,SKY_MODE_LABELS.data(),int(SKY_MODE_LABELS.size()));});
                 parameter("Ray sampling",[&]{
-                    int selected=method_;
-                    if(selected>=3) selected=selected==3 ? 2 : (selected==4 ? 1 : 0);
-                    const char* labels[]{"Direction only","Fixed world sphere","Origin-aware distance"};
-                    if(ImGui::Combo("##method",&selected,labels,3)) method_=selected;
+                    constexpr std::array<int,10> ids{0,1,2,6,7,8,9,10,11,12};
+                    int selected=method_<=2?method_:(method_<=5?(method_==3?2:(method_==4?1:0)):method_-3);
+                    const char* labels[]{"Direction only","Fixed world sphere","Origin-aware distance","Direction atlas (control)","Layer reprojection (control)","LGARR smooth (atlas control)","High-sample reference","Adaptive ray (experimental)","Shared boundary (ablation)","Factorized ray (proposed)"};
+                    if(ImGui::Combo("##method",&selected,labels,10)) {
+                        method_=ids.at(selected);
+                        if(volumeBudgetUi_<3) volume_.budget(volumeBudgetUi_);
+                        if(method_==9) {volume_.cloudSamples=256;volume_.lightSamples=16;volume_.emptyStep=1;volume_.auroraSamples=512;}
+                    }
                 });
                 parameter("Sky reflections",[&]{ImGui::Checkbox("##reflections",&objectReflections_);});
+                if(method_>=6 && method_<=8) {
+                    parameter("Atlas width",[&]{int selected=atlasWidth_==256?0:(atlasWidth_==512?1:2);const char* labels[]{"256 x 128","512 x 256","1024 x 512"};if(ImGui::Combo("##atlas",&selected,labels,3))atlasWidth_=256<<selected;});
+                    parameter("Reuse tolerance",[&]{ImGui::SliderFloat("##tolerance",&reuseTolerance_,0.01f,0.5f,"%.3f");});
+                }
+                if(method_==10) {
+                    parameter("Optical tolerance x2",[&]{ImGui::SliderFloat("##lighttolerance",&reuseTolerance_,0.0f,0.5f,"%.3f");});
+                }
                 ImGui::EndTable();
             }
             if (ImGui::BeginTabBar("Sections")) {
@@ -204,8 +216,8 @@
                         parameter("Local influence",[&]{ImGui::SliderFloat("##influence",&localInfluence_,0,1,"%.3f");});
                         parameter("Record timing CSV",[&]{ImGui::Checkbox("##record",&record_);});
                         parameter("Suite family",[&]{
-                            const char* choices[]{"All variants", "Cheap", "Volumetric", "Synthetic"};
-                            constexpr std::array<std::string_view, 4> families{"all", "cheap", "volumetric", "synthetic"};
+                            const char* choices[]{"All variants", "Cheap", "Volumetric", "Synthetic", "Origin-aware ray study"};
+                            constexpr std::array<std::string_view, 5> families{"all", "cheap", "volumetric", "synthetic", "lgarr"};
                             const auto selected = std::find(families.begin(), families.end(), launchOptions_.publicationFamily);
                             int family = static_cast<int>(selected - families.begin());
                             if (ImGui::Combo("##family", &family, choices, IM_ARRAYSIZE(choices)))
@@ -225,7 +237,7 @@
                     launch("Run smoke test", false, true);
                     launch("Run quick suite", false);
                     launch("Run full suite", true);
-                    launch("Run null checks", true, false, true);
+                    if(launchOptions_.publicationFamily!="lgarr") launch("Run null checks", true, false, true);
                     if (!publicationMessage_.empty()) ImGui::TextWrapped("%s", publicationMessage_.c_str());
                     if (!publicationOutput_.empty()) ImGui::TextWrapped("Output: %s", publicationOutput_.string().c_str());
                     ImGui::EndTabItem();
@@ -245,7 +257,7 @@
             ImGui::SeparatorText("Volume quality");
             if(parameterTable("volume-quality")) {
                 parameter("Sampling budget",[&]{
-                    const char* choices[]{"Low (32 / 3)","LOM (64 / 6)","High (128 / 12)","Custom"};
+                    const char* choices[]{"Low (32 / 3)","Standard (64 / 6)","High (128 / 12)","Custom"};
                     if(ImGui::Combo("##budget",&volumeBudgetUi_,choices,4) && volumeBudgetUi_<3) volume_.budget(volumeBudgetUi_);
                 });
                 parameter("Cloud view steps",[&]{if(ImGui::SliderInt("##view",&volume_.cloudSamples,8,256)) volumeBudgetUi_=3;});

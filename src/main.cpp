@@ -51,9 +51,9 @@ namespace {
         "Cheap / Night clouds",
         "Cheap / Aurora",
         "Synthetic world field",
-        "LOM / Volumetric day",
-        "LOM / Volumetric night",
-        "LOM / Clouds + 3D aurora",
+        "Volumetric day",
+        "Volumetric night",
+        "Clouds + 3D aurora",
         "Analytic emissive slab"
     };
 
@@ -62,9 +62,9 @@ namespace {
         "night-clouds",
         "aurora",
         "world-field",
-        "lom-volumetric-day",
-        "lom-volumetric-night",
-        "lom-volumetric-aurora",
+        "volumetric-day",
+        "volumetric-night",
+        "volumetric-aurora",
         "analytic-slab"
     };
 
@@ -84,11 +84,18 @@ namespace {
     constexpr int METHOD_ORIGIN_AWARE_EXPLICIT_POSITION_REFERENCE = 3;
     constexpr int METHOD_FIXED_DOMAIN_EXPLICIT_POSITION_REFERENCE = 4;
     constexpr int METHOD_DIRECTION_ONLY_EXPLICIT_POSITION_REFERENCE = 5;
+    constexpr int METHOD_ATLAS_DIRECTION = 6;
+    constexpr int METHOD_LAYER_REPROJECT = 7;
+    constexpr int METHOD_LGARR = 8;
+    constexpr int METHOD_HIGH_REFERENCE = 9;
+    constexpr int METHOD_ADAPTIVE_RAY = 10;
+    constexpr int METHOD_SHARED_BOUNDARY = 11;
+    constexpr int METHOD_FACTORIZED_RAY = 12;
 
     struct LaunchOptions {
         int initialSkyMode = 4;
         int gallery=0;
-        bool headless=false,single=false;
+        bool headless=false,single=false,lgarrGallery=false;
         std::filesystem::path galleryRoot="results/gallery";
         bool publicationSuite = false;
         bool publicationQuick = false;
@@ -98,7 +105,7 @@ namespace {
         bool runsPublication() const {
             return publicationSuite || publicationQuick || publicationNullOnly || publicationSmoke;
         }
-        std::string publicationFamily = "all";
+        std::string publicationFamily = "lgarr";
         std::filesystem::path publicationOutput = "results/publication";
     };
 
@@ -123,6 +130,10 @@ namespace {
         int warmupFrames = 120;
         int sampleFrames = 600;
         bool capture = false;
+        int atlasWidth = 1024;
+        float reuseTolerance = 0.10f;
+        float cameraHeight = 0.0f;
+        float time = 12.0f;
     };
 
     struct ValidationResult {
@@ -389,6 +400,7 @@ namespace {
             const gfx::research::ColorAttachmentDesc postAttachments[] = {
                 {GL_RGBA16F, GL_NEAREST, GL_NEAREST},
                 {GL_RGBA32F, GL_NEAREST, GL_NEAREST},
+                {GL_RGBA16F, GL_NEAREST, GL_NEAREST},
                 {GL_RGBA16F, GL_NEAREST, GL_NEAREST}
             };
             if (!postTarget_.create(config().width, config().height, postAttachments, false)) return false;
@@ -577,7 +589,48 @@ namespace {
             skyShader_.set_int("uObjectReflections", objectReflections_ ? 1 : 0);
             bindVolumeParameters();
 
+            const bool useAtlas = method_ >= METHOD_ATLAS_DIRECTION && method_ <= METHOD_LGARR
+                && skyMode_ >= 4 && skyMode_ <= 6 && !nullTest_ && localInfluence_ == 1.0f
+                && (!fixedFieldScale_ || fieldScaleRadius_ == skyRadius_);
+            if(useAtlas) {
+                const gfx::research::ColorAttachmentDesc atlasAttachments[] = {
+                    {GL_RGBA16F, GL_NEAREST, GL_NEAREST}, {GL_RGBA16F, GL_NEAREST, GL_NEAREST}
+                };
+                const bool ready=atlasTarget_.id()?atlasTarget_.resize(atlasWidth_,atlasWidth_/2)
+                    :atlasTarget_.create(atlasWidth_,atlasWidth_/2,atlasAttachments,false);
+                if(!ready)throw std::runtime_error("LGARR atlas allocation failed");
+            } else if(atlasTarget_.id()) {
+                glBindTextureUnit(6,0);glBindTextureUnit(7,0);atlasTarget_.clear();
+            }
+            // Work counters are enabled only in quality runs, never in the
+            // dedicated paired timing sweep or interactive rendering.
+            const bool rayDiagnostics=publicationRunning_ && launchOptions_.publicationFamily=="lgarr" && publicationCaseIndex_<publicationCases_.size()
+                && publicationCases_[publicationCaseIndex_].quality
+                && (method_==2 || method_==10 || method_==11 || method_==12);
+            skyShader_.set_int("uRayDiagnostics",rayDiagnostics?1:0);
+            skyShader_.set_float("uCacheFootprint",1.0f/float(renderHeight));
+            skyShader_.set_float("uReuseTolerance",reuseTolerance_);
+            skyShader_.set_int("uCloudAtlas",6);
+            skyShader_.set_int("uAuroraAtlas",7);
+            skyShader_.set_int("uCacheEnabled",0);
+            skyShader_.set_int("uCachePass",0);
+            // Include the complete per-frame atlas construction in the timed interval.
+            // Allocation is outside it, just as for the original scene/post targets.
             gpuTimer_.begin();
+            if (useAtlas) {
+                glBindTextureUnit(6,0); glBindTextureUnit(7,0);
+                atlasTarget_.bind();
+                glViewport(0,0,atlasWidth_,atlasWidth_/2);
+                skyShader_.set_int("uCachePass",1);
+                fullscreen_.draw();
+                postTarget_.bind();
+                glViewport(0,0,renderWidth,renderHeight);
+                glBindTextureUnit(6,atlasTarget_.color(0));
+                glBindTextureUnit(7,atlasTarget_.color(1));
+                skyShader_.set_int("uCachePass",0);
+                skyShader_.set_int("uCacheEnabled",1);
+                gpuTimer_.split();
+            }
             fullscreen_.draw();
             gpuTimer_.end();
 
@@ -702,7 +755,7 @@ namespace {
                 << "glsl_version=" << reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION)) << '\n'
                 << "noise_resolution=128\nnoise_format=RG8x2\nnoise_seed=91731\nnoise_bytes=8388608\n"
                 << "noise_generation_timed=0\ntemporal_reprojection=0\n"
-                << "cloud_model=LOM-Schneider-Vos-adaptation\n"
+                << "cloud_model=procedural-volumetric-Schneider-Vos\n"
                 << "aurora_model=Lawlor-Genetti-inspired-procedural-emission\n"
                 << "aurora_altitude_units=scaled-R\n"
                 << "volume_scale=" << volume_.scale << '\n'
@@ -744,8 +797,8 @@ namespace {
                 << "offscreen_exact_resolution=1\n"
                 << "explicit_position_reference=1\n"
                 << "explicit_position_reference_per_representation=1\n"
-                << "proposed_method=origin-aware-fixed-distance\n"
-                << "publication_methods=direction-only,fixed-domain-local-ray,origin-aware-fixed-distance\n"
+                << "proposed_method=" << (launchOptions_.publicationFamily=="lgarr"?"factorized-ray":"origin-aware-fixed-distance") << '\n'
+                << "publication_methods=" << (launchOptions_.publicationFamily=="lgarr"?"origin-aware-fixed-distance,direction-atlas,layer-reprojection,lgarr,high-sample-reference,adaptive-ray,shared-boundary,factorized-ray":"direction-only,fixed-domain-local-ray,origin-aware-fixed-distance") << '\n'
                 << "legacy_fixed_domain_available=1\n"
                 << "legacy_fixed_domain_measured=1\n"
                 << "reflection_origin_normal_offset=0\n"
@@ -754,6 +807,7 @@ namespace {
                 << "suzanne_loaded=" << suzanneLoaded_ << '\n'
                 << "teapot_loaded=" << teapotLoaded_ << '\n';
 
+            if(launchOptions_.publicationFamily=="lgarr") openLgarrLogs();
             publicationManifest_.flush();
             publicationRunning_ = !publicationCases_.empty();
             if (!publicationRunning_) {
@@ -766,6 +820,12 @@ namespace {
         }
 
         void stopPublicationSuite(const bool completed) {
+            if(lgarrCasesLog_.is_open()) lgarrCasesLog_.close();
+            if(lgarrMetrics_.is_open()) lgarrMetrics_.close();
+            if(lgarrReuse_.is_open()) lgarrReuse_.close();
+            if(lgarrStages_.is_open()) lgarrStages_.close();
+            if(rayWork_.is_open()) rayWork_.close();
+            lgarrExact_.clear(); lgarrHigh_.clear(); lgarrPair_.clear();
             if (publicationRaw_.is_open()) publicationRaw_.close();
             if (publicationSummary_.is_open()) publicationSummary_.close();
             if (publicationCaptures_.is_open()) publicationCaptures_.close();
@@ -778,7 +838,7 @@ namespace {
             }
             publicationRunning_ = false;
             publicationCaseApplied_ = false;
-            method_ = METHOD_ORIGIN_AWARE_FIXED_DISTANCE;
+            method_ = launchOptions_.publicationFamily=="lgarr" ? METHOD_FACTORIZED_RAY : METHOD_ORIGIN_AWARE_FIXED_DISTANCE;
             objectReflections_ = true;
             int framebufferWidth = 0;
             int framebufferHeight = 0;
@@ -804,6 +864,7 @@ namespace {
 
         std::vector<PublicationCase> makePublicationCases(const bool full, const bool smoke) const {
             std::vector<PublicationCase> cases;
+            if (launchOptions_.publicationFamily=="lgarr") return makeLgarrCases(full,smoke);
             const std::array<std::pair<int, int>, 3> fullResolutions = {{{1920, 1080}, {2560, 1440}, {3840, 2160}}};
             const std::array<std::pair<int, int>, 1> quickResolutions = {{{1920, 1080}}};
 
@@ -1125,9 +1186,10 @@ namespace {
 
         static void appendWorkloadMetadata(std::ostream& output, const PublicationCase& test) {
             VolumeSettings settings; settings.budget(test.volumeBudget);
+            if(test.method==METHOD_HIGH_REFERENCE) {settings.cloudSamples=256;settings.lightSamples=16;settings.emptyStep=1;settings.auroraSamples=512;}
             const bool volume=test.skyMode>=4;
             output << ',' << workloadFamily(test.skyMode) << ','
-                << (volume ? VOLUME_BUDGET_IDS[test.volumeBudget] : "none") << ','
+                << (test.method==METHOD_HIGH_REFERENCE ? "reference" : (volume ? VOLUME_BUDGET_IDS[test.volumeBudget] : "none")) << ','
                 << (volume ? settings.cloudSamples : 0) << ',' << (volume ? settings.lightSamples : 0) << ','
                 << (volume ? settings.emptyStep : 0) << ',' << (test.skyMode==6 ? settings.auroraSamples : 0)
                 << ',' << (test.fieldScale>0.0f ? test.fieldScale : test.skyRadius) << '\n';
@@ -1141,6 +1203,11 @@ namespace {
             skyMode_ = test.skyMode;
             method_ = test.method;
             volume_.budget(test.volumeBudget);
+            if (test.method==METHOD_HIGH_REFERENCE) {
+                volume_.cloudSamples=256; volume_.lightSamples=16;
+                volume_.emptyStep=1; volume_.auroraSamples=512;
+            }
+            atlasWidth_=test.atlasWidth; reuseTolerance_=test.reuseTolerance; frozenTime_=test.time;
             volumeBudgetUi_ = test.volumeBudget;
             gpuTimer_.reset();
             objectReflections_ = test.reflectionsEnabled;
@@ -1149,7 +1216,7 @@ namespace {
             fixedFieldScale_ = test.fieldScale>0.0f;
             if (fixedFieldScale_) fieldScaleRadius_ = test.fieldScale;
             reflectiveSphereX_ = test.sphereX;
-            camera_.set_target(cameraBaseTarget_ + glm::vec3(test.cameraOffsetX, 0.0f, 0.0f));
+            camera_.set_target(cameraBaseTarget_ + glm::vec3(test.cameraOffsetX, test.cameraHeight, 0.0f));
             animateSky_ = false;
 
             publicationSamples_.clear();
@@ -1158,8 +1225,8 @@ namespace {
             publicationSampleIndex_ = 0;
             renderWidth_ = test.targetWidth;
             renderHeight_ = test.targetHeight;
-            sceneTarget_.resize(renderWidth_, renderHeight_);
-            postTarget_.resize(renderWidth_, renderHeight_);
+            if(!sceneTarget_.resize(renderWidth_, renderHeight_) || !postTarget_.resize(renderWidth_, renderHeight_))
+                throw std::runtime_error("Benchmark render target allocation failed");
             publicationResolutionMatched_ = true;
             publicationCaseApplied_ = true;
         }
@@ -1189,6 +1256,11 @@ namespace {
 
             const double gpuMs = gpuTimer_.milliseconds();
             publicationSamples_.push_back(gpuMs);
+            if(lgarrStages_.is_open()) {
+                const double atlasMs=gpuTimer_.atlas_milliseconds();
+                lgarrStages_<<caseId(test)<<','<<publicationSampleIndex_<<','<<std::setprecision(12)
+                    <<gpuMs<<','<<atlasMs<<','<<gpuMs-atlasMs<<'\n';
+            }
             publicationRaw_
                 << caseId(test) << ',' << test.pairId << ',' << test.groupId << ',' << test.sweep << ',' << test.step << ',' << test.repeat << ','
                 << methodId(test) << ',' << SKY_MODE_IDS[static_cast<std::size_t>(test.skyMode)] << ','
@@ -1207,13 +1279,16 @@ namespace {
             publicationCaseApplied_ = false;
 
             if (publicationCaseIndex_ >= publicationCases_.size()) {
-                std::cout << "Publication suite complete. Analyze with: python tools/analyze_publication.py "
+                std::cout << "Publication suite complete. Analyze with: python "
+                          << (launchOptions_.publicationFamily=="lgarr"?"tools/analyze_lgarr.py ":"tools/analyze_publication.py ")
                           << publicationOutput_.string() << '\n';
                 stopPublicationSuite(true);
                 publicationMessage_ = publicationNullFailures_ ? "Completed with failed null checks." : "Benchmark complete.";
                 if (launchOptions_.runsPublication()) close();
             }
         }
+
+        #include "lgarr_study.inl"
 
         void finishPublicationCase(const PublicationCase& test, const int renderWidth, const int renderHeight) {
             const TimingStats stats = calculateStats(publicationSamples_);
@@ -1231,10 +1306,12 @@ namespace {
                 << publicationValidation_.reflectionHitError;
             appendWorkloadMetadata(publicationSummary_, test);
 
-            if (test.quality) processQualityImage(test, renderWidth, renderHeight);
+            if (launchOptions_.publicationFamily=="lgarr") finishLgarrCase(test,renderWidth,renderHeight);
+            else if (test.quality) processQualityImage(test, renderWidth, renderHeight);
             if (test.nullTest) processNullImage(test, renderWidth, renderHeight);
             publicationRaw_.flush();
             publicationSummary_.flush();
+            if(lgarrStages_.is_open())lgarrStages_.flush();
         }
 
         void capturePublicationCase(const PublicationCase& test, const int renderWidth, const int renderHeight) {
@@ -1538,6 +1615,13 @@ namespace {
                 case METHOD_ORIGIN_AWARE_EXPLICIT_POSITION_REFERENCE: return "origin-aware-explicit-position-reference";
                 case METHOD_FIXED_DOMAIN_EXPLICIT_POSITION_REFERENCE: return "fixed-domain-explicit-position-reference";
                 case METHOD_DIRECTION_ONLY_EXPLICIT_POSITION_REFERENCE: return "direction-only-explicit-position-reference";
+                case METHOD_ATLAS_DIRECTION: return "direction-atlas";
+                case METHOD_LAYER_REPROJECT: return "layer-reprojection";
+                case METHOD_LGARR: return "lgarr";
+                case METHOD_ADAPTIVE_RAY: return "adaptive-ray";
+                case METHOD_SHARED_BOUNDARY: return "shared-boundary";
+                case METHOD_FACTORIZED_RAY: return "factorized-ray";
+                case METHOD_HIGH_REFERENCE: return "high-sample-reference";
                 default: return "direction-only";
             }
         }
@@ -1556,6 +1640,12 @@ namespace {
         gfx::research::Shader skyShader_;
         gfx::research::Framebuffer sceneTarget_;
         gfx::research::Framebuffer postTarget_;
+        gfx::research::Framebuffer atlasTarget_;
+        int atlasWidth_=1024;
+        float reuseTolerance_=0.10f;
+        std::ofstream lgarrCasesLog_,lgarrMetrics_,lgarrReuse_,lgarrStages_,rayWork_;
+        std::vector<float> lgarrExact_,lgarrHigh_;
+        std::string lgarrPair_;
         gfx::research::FullscreenTriangle fullscreen_;
         ExperimentGpuTimer gpuTimer_;
         CloudNoise cloudNoise_;
@@ -1589,7 +1679,7 @@ namespace {
         float sphereRoughness_ = 0.05f;
         float floorRoughness_ = 0.38f;
         int skyMode_ = 4;
-        int method_ = METHOD_ORIGIN_AWARE_FIXED_DISTANCE;
+        int method_ = METHOD_FACTORIZED_RAY;
         bool objectReflections_ = true;
         bool nullTest_ = false;
         bool record_ = false;
@@ -1641,6 +1731,7 @@ namespace {
             if(argument=="--headless-gallery"){if(!options.gallery)options.gallery=1600;options.headless=true;}
             else if(argument=="--gallery"){if(!options.gallery)options.gallery=1600;}
             else if(argument=="--gallery-single")options.single=true;
+            else if(argument=="--lgarr-gallery"){options.lgarrGallery=true;if(!options.gallery)options.gallery=1600;}
             else if(argument.starts_with("--gallery-out="))options.galleryRoot=argument.substr(14);
             else if(argument.starts_with("--gallery-width="))options.gallery=std::stoi(std::string(argument.substr(16)));
             else if (argument.starts_with("--sky=")) {
@@ -1656,14 +1747,15 @@ namespace {
                 options.publicationSmoke = true;
             } else if (argument.starts_with("--publication-family=")) {
                 options.publicationFamily = std::string(argument.substr(21));
-                if (options.publicationFamily!="all" && options.publicationFamily!="cheap" && options.publicationFamily!="volumetric" && options.publicationFamily!="synthetic")
-                    throw std::runtime_error("publication-family must be all, cheap, volumetric, or synthetic");
+                if (options.publicationFamily!="all" && options.publicationFamily!="cheap" && options.publicationFamily!="volumetric" && options.publicationFamily!="synthetic" && options.publicationFamily!="lgarr")
+                    throw std::runtime_error("publication-family must be all, cheap, volumetric, synthetic, or lgarr");
             } else if (argument == "--publication-null-only") {
                 options.publicationNullOnly = true;
             } else if (argument.starts_with("--publication-output=")) {
                 options.publicationOutput = std::string(argument.substr(std::string_view("--publication-output=").size()));
             }
         }
+        if(options.single && options.lgarrGallery)throw std::runtime_error("Use --lgarr-gallery without --gallery-single");
         if(options.gallery && (options.gallery<320||options.gallery>7680||options.gallery%16||options.runsPublication()))
             throw std::runtime_error("Export separately with width 320 to 7680 in increments of 16");
         return options;
